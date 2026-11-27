@@ -24,7 +24,10 @@
 
   <div class="card setup-card">
     <h2>משימות — Todoist <span id="setupTodoistState" class="pill"></span></h2>
-    <p class="muted small">נקרא ישירות מהדפדפן, בלי שרת ובלי התקנה. הטוקן: Todoist → Settings → Integrations → Developer → API token.</p>
+    <!-- Each line ends in Hebrew on purpose: a Hebrew sentence that ends with a
+         Latin phrase throws its full stop to the far left under bidi. -->
+    <p class="muted small">נקרא ישירות מהדפדפן, בלי שרת ובלי התקנה.</p>
+    <p class="muted small">את הטוקן מוצאים ב-<code dir="ltr">Settings › Integrations › Developer</code> באפליקציית Todoist</p>
     <label>API token
       <input id="setupTodoist" type="text" inputmode="latin" placeholder="40 תווים" autocomplete="off" spellcheck="false">
     </label>
