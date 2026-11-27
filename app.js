@@ -264,7 +264,7 @@ function toast(msg) {
 const CHECKS = [
   { id: 'secure', label: 'Secure context + origin', auto: true, run: checkSecure },
   { id: 'api', label: 'חיבור ל-Apps Script (POST round-trip)', auto: true, run: checkApi },
-  { id: 'tts', label: 'הקראה בעברית — speechSynthesis he-IL', auto: true, run: checkTts, manual: 'השמע', manualRun: speakHebrew },
+  { id: 'tts', label: 'הקראה בעברית — speechSynthesis (he / iw)', auto: true, run: checkTts, manual: 'השמע', manualRun: speakHebrew },
   { id: 'wakelock', label: 'Screen Wake Lock — המסך לא נכבה', auto: true, run: checkWakeLock },
   { id: 'pwa', label: 'PWA — service worker + מסך מלא', auto: true, run: checkPwa },
   { id: 'mic', label: 'זיהוי דיבור בעברית — SpeechRecognition he-IL', auto: false, manual: 'דבר', manualRun: testMic },
@@ -320,33 +320,53 @@ async function checkApi() {
   }
 }
 
+/* Android reports Hebrew as "iw_IL", not "he-IL".
+ * "iw" is the obsolete ISO 639-1 code for Hebrew, still used by the Java
+ * locale stack that Android's TTS engine sits on. Verified on a Pixel 5
+ * running Android 14 / Chrome 137: 88 voices, Hebrew among them, every one
+ * of them invisible to a /^he/ filter. Match both, and both separators. */
+const HEBREW_LANG = /^(he|iw)([-_]|$)/i;
+
 function hebrewVoices() {
   if (!('speechSynthesis' in window)) return [];
-  return speechSynthesis.getVoices().filter(v => /^he/i.test(v.lang));
+  return speechSynthesis.getVoices().filter(v => HEBREW_LANG.test(v.lang));
+}
+
+/* Chrome on Android populates the voice list lazily: getVoices() returns []
+ * until the TTS engine is woken up. A silent utterance wakes it. */
+async function ensureVoices(timeoutMs = 6000) {
+  if (!('speechSynthesis' in window)) return [];
+  if (speechSynthesis.getVoices().length) return speechSynthesis.getVoices();
+
+  try {
+    const poke = new SpeechSynthesisUtterance(' ');
+    poke.volume = 0;
+    speechSynthesis.speak(poke);
+  } catch { /* ignore */ }
+
+  await new Promise(res => {
+    const t = setTimeout(res, timeoutMs);
+    speechSynthesis.addEventListener('voiceschanged', () => { clearTimeout(t); res(); }, { once: true });
+  });
+  try { speechSynthesis.cancel(); } catch { /* ignore */ }
+  return speechSynthesis.getVoices();
 }
 
 async function checkTts() {
   if (!('speechSynthesis' in window)) return setCheck('tts', false, 'אין speechSynthesis');
-  // Voices load async on most browsers.
-  let voices = hebrewVoices();
-  if (!voices.length && speechSynthesis.getVoices().length === 0) {
-    await new Promise(res => {
-      const t = setTimeout(res, 1500);
-      speechSynthesis.onvoiceschanged = () => { clearTimeout(t); res(); };
-    });
-    voices = hebrewVoices();
-  }
-  const total = speechSynthesis.getVoices().length;
+  const all = await ensureVoices();
+  const voices = hebrewVoices();
   setCheck('tts', voices.length > 0,
-    voices.length ? voices.map(v => v.name + ' (' + v.lang + ')').join(', ')
-                  : `לא נמצא קול he-IL מתוך ${total} קולות`);
+    voices.length ? voices.map(v => `${v.name} (${v.lang})`).join(', ')
+                  : `לא נמצא קול עברית (he/iw) מתוך ${all.length} קולות`);
 }
 
-function speakHebrew() {
+async function speakHebrew() {
   if (!('speechSynthesis' in window)) return toast('אין speechSynthesis');
+  await ensureVoices();
   const u = new SpeechSynthesisUtterance('שלום, אני ג׳רוויס. יש לך שלוש פגישות היום.');
-  u.lang = 'he-IL';
   const v = hebrewVoices()[0];
+  u.lang = v ? v.lang : 'he-IL';
   if (v) u.voice = v;
   u.onerror = (e) => setCheck('tts', false, 'שגיאה: ' + e.error);
   speechSynthesis.speak(u);

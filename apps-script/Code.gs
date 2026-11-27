@@ -43,6 +43,13 @@ var PROP_TOKEN = 'JARVIS_TOKEN';
  * the dashboard shows nothing. Sharing a calendar does not make it default. */
 var PROP_CALENDARS = 'JARVIS_CALENDAR_IDS';
 
+/* Where tasks live: 'sheet' (default) or 'todoist'.
+ * Todoist is the better store once you already use it: real mobile app,
+ * notifications, offline, natural-language dates, and your existing data.
+ * The Sheet still holds the command queue and the activity log either way. */
+var PROP_TASK_SOURCE = 'JARVIS_TASK_SOURCE';
+var PROP_TODOIST_TOKEN = 'JARVIS_TODOIST_TOKEN';
+
 /** Window inside which "free time" is worth reporting. */
 var DAY_START_HOUR = 8;
 var DAY_END_HOUR   = 23;
@@ -213,7 +220,8 @@ function actionPing_() {
     timezone: tz,
     sheetTimezone: SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(),
     calendar: names.join(', ') || '(none)',
-    calendarCount: names.length
+    calendarCount: names.length,
+    taskSource: taskSource_()
   };
 }
 
@@ -261,6 +269,7 @@ function actionToday_() {
     generatedAt: now.toISOString(),
     timezone: tz,
     today: Utilities.formatDate(now, tz, 'yyyy-MM-dd'),
+    taskSource: taskSource_(),
     events: events,
     tasks: tasks.open,
     overdue: tasks.overdue,
@@ -325,7 +334,158 @@ function readTodayEvents_(tz, now) {
   });
 }
 
+/* ------------------------------------------------------------
+ * TASK SOURCE - Sheet or Todoist, same shape out either way.
+ * ------------------------------------------------------------ */
+function taskSource_() {
+  return (PropertiesService.getScriptProperties().getProperty(PROP_TASK_SOURCE) || 'sheet').toLowerCase();
+}
+
 function readTasks_(tz, now) {
+  return taskSource_() === 'todoist'
+    ? readTasksTodoist_(tz, now)
+    : readTasksSheet_(tz, now);
+}
+
+/* ===================== TODOIST =====================
+ * Todoist moved filtered queries to a dedicated endpoint on the v1 API:
+ *   GET /api/v1/tasks/filter?query=...
+ * The older REST v2 took ?filter= on /rest/v2/tasks. Which one your token
+ * serves can change under you, so this tries v1 and falls back to v2, and
+ * normalises both response shapes (v1 wraps in {results:[...]}).
+ * Priority in Todoist is 4=p1(urgent) .. 1=p4(low).
+ * ==================================================== */
+var TODOIST_V1 = 'https://api.todoist.com/api/v1';
+var TODOIST_V2 = 'https://api.todoist.com/rest/v2';
+
+function todoistToken_() {
+  var t = PropertiesService.getScriptProperties().getProperty(PROP_TODOIST_TOKEN);
+  if (!t) throw new Error('No Todoist token. Run setTodoist("<token>") from the editor.');
+  return t;
+}
+
+function todoistFetch_(url, options) {
+  var opts = options || {};
+  opts.headers = { Authorization: 'Bearer ' + todoistToken_() };
+  opts.muteHttpExceptions = true;
+  var res = UrlFetchApp.fetch(url, opts);
+  var code = res.getResponseCode();
+  var body = res.getContentText();
+  if (code < 200 || code >= 300) {
+    throw new Error('Todoist HTTP ' + code + ': ' + body.slice(0, 200));
+  }
+  if (!body) return null;
+  try { return JSON.parse(body); } catch (e) { return body; }
+}
+
+/** Both API versions, normalised to a plain array. */
+function todoistQuery_(filterQuery) {
+  var payload;
+  try {
+    payload = todoistFetch_(TODOIST_V1 + '/tasks/filter?query=' + encodeURIComponent(filterQuery));
+  } catch (e) {
+    Logger.log('Todoist v1 failed (' + e.message + '), trying v2');
+    payload = todoistFetch_(TODOIST_V2 + '/tasks?filter=' + encodeURIComponent(filterQuery));
+  }
+  if (!payload) return [];
+  if (Array.isArray(payload)) return payload;
+  if (Array.isArray(payload.results)) return payload.results;
+  return [];
+}
+
+var TODOIST_PRIORITY = { 4: 'urgent', 3: 'high', 2: 'normal', 1: 'low' };
+
+function readTasksTodoist_(tz, now) {
+  // "overdue | today | no date" in one query: everything that should be on
+  // the dashboard. Todoist supports one filter string per request.
+  var raw = todoistQuery_('overdue | today | no date');
+  var todayKey = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
+
+  var open = [];
+  var overdue = [];
+  raw.forEach(function (t) {
+    if (t.is_completed || t.checked) return;
+    var dueKey = '';
+    if (t.due) dueKey = String(t.due.date || '').slice(0, 10);
+
+    var task = {
+      id: String(t.id),
+      title: String(t.content || ''),
+      category: String(t.project_id || ''),
+      priority: TODOIST_PRIORITY[t.priority] || 'normal',
+      due: dueKey,
+      status: 'open',
+      isToday: !!dueKey && dueKey === todayKey,
+      isOverdue: !!dueKey && dueKey < todayKey,
+      url: t.url || ''
+    };
+    open.push(task);
+    if (task.isOverdue) overdue.push(task);
+  });
+
+  sortTasks_(open);
+  return { open: open, overdue: overdue };
+}
+
+function addTaskTodoist_(req) {
+  var body = { content: String(req.title) };
+  if (req.dueDate) body.due_date = String(req.dueDate).slice(0, 10);
+  var pr = { urgent: 4, high: 3, normal: 2, low: 1 }[String(req.priority || 'normal')];
+  if (pr) body.priority = pr;
+
+  var opts = {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify(body)
+  };
+  var created;
+  try {
+    created = todoistFetch_(TODOIST_V1 + '/tasks', opts);
+  } catch (e) {
+    created = todoistFetch_(TODOIST_V2 + '/tasks', opts);
+  }
+  return { ok: true, id: String((created && created.id) || ''), title: body.content, source: 'todoist' };
+}
+
+function completeTaskTodoist_(id) {
+  try {
+    todoistFetch_(TODOIST_V1 + '/tasks/' + encodeURIComponent(id) + '/close', { method: 'post' });
+  } catch (e) {
+    todoistFetch_(TODOIST_V2 + '/tasks/' + encodeURIComponent(id) + '/close', { method: 'post' });
+  }
+  return { ok: true, id: id, source: 'todoist' };
+}
+
+/** Store the Todoist token and switch the dashboard over to it. */
+function setTodoist(token) {
+  var props = PropertiesService.getScriptProperties();
+  if (!token) {
+    props.deleteProperty(PROP_TODOIST_TOKEN);
+    props.setProperty(PROP_TASK_SOURCE, 'sheet');
+    Logger.log('Todoist disconnected. Tasks come from the Sheet again.');
+    return;
+  }
+  props.setProperty(PROP_TODOIST_TOKEN, String(token).trim());
+  props.setProperty(PROP_TASK_SOURCE, 'todoist');
+
+  var tz = Session.getScriptTimeZone();
+  var res = readTasksTodoist_(tz, new Date());
+  Logger.log('Todoist connected. ' + res.open.length + ' open tasks, ' + res.overdue.length + ' overdue.');
+  res.open.slice(0, 10).forEach(function (t) {
+    Logger.log('   [' + t.priority + '] ' + t.title + (t.due ? '  (' + t.due + ')' : ''));
+  });
+  CacheService.getScriptCache().remove('today');
+}
+
+/** Go back to the Sheet as the task store. */
+function useSheetTasks() {
+  PropertiesService.getScriptProperties().setProperty(PROP_TASK_SOURCE, 'sheet');
+  CacheService.getScriptCache().remove('today');
+  Logger.log('Tasks now come from the Sheet.');
+}
+
+/* ===================== SHEET ===================== */
+function readTasksSheet_(tz, now) {
   var sh = sheet_(SH_TASKS);
   var open = [];
   var overdue = [];
@@ -360,16 +520,21 @@ function readTasks_(tz, now) {
     if (task.isOverdue) overdue.push(task);
   });
 
+  sortTasks_(open);
+  return { open: open, overdue: overdue };
+}
+
+/** Overdue first, then priority, then due date. Shared by both sources. */
+function sortTasks_(list) {
   var rank = { urgent: 0, high: 1, normal: 2, low: 3 };
-  open.sort(function (a, b) {
+  list.sort(function (a, b) {
     if (a.isOverdue !== b.isOverdue) return a.isOverdue ? -1 : 1;
     var ra = rank[a.priority] === undefined ? 2 : rank[a.priority];
     var rb = rank[b.priority] === undefined ? 2 : rank[b.priority];
     if (ra !== rb) return ra - rb;
     return (a.due || '9999') < (b.due || '9999') ? -1 : 1;
   });
-
-  return { open: open, overdue: overdue };
+  return list;
 }
 
 /**
@@ -450,6 +615,13 @@ function actionAddTask_(req) {
   var title = String(req.title || '').trim();
   if (!title) return { ok: false, error: 'title_required' };
 
+  if (taskSource_() === 'todoist') {
+    var out = addTaskTodoist_({ title: title, dueDate: req.dueDate, priority: req.priority });
+    log_('addTask(todoist)', title);
+    CacheService.getScriptCache().remove('today');
+    return out;
+  }
+
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
@@ -481,6 +653,13 @@ function actionAddTask_(req) {
 function actionCompleteTask_(req) {
   var id = String(req.id || '');
   if (!id) return { ok: false, error: 'id_required' };
+
+  if (taskSource_() === 'todoist') {
+    var out = completeTaskTodoist_(id);
+    log_('completeTask(todoist)', id);
+    CacheService.getScriptCache().remove('today');
+    return out;
+  }
 
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
