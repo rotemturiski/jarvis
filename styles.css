@@ -173,3 +173,25 @@ label input { display: block; width: 100%; margin-top: 6px; color: var(--text); 
 }
 
 code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .85em; color: var(--accent); }
+
+/* ---------- demo mode ----------
+   Deliberately loud. A wall display showing invented meetings is worse than
+   one showing nothing at all, so demo mode is never subtle. */
+.demo-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  background: color-mix(in srgb, var(--warn) 18%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent);
+  color: var(--warn);
+  border-radius: var(--radius);
+  padding: 10px 14px; margin-bottom: 14px;
+  font-weight: 600; font-size: .9rem;
+}
+.demo-banner button { flex: 0 0 auto; }
+
+/* ---------- setup ---------- */
+.setup-card { margin-bottom: 14px; }
+.setup-card h2 { display: flex; align-items: center; gap: 8px; }
+.setup-card label { display: block; margin: 10px 0 6px; font-size: .85rem; color: var(--muted); }
+.setup-card input { width: 100%; box-sizing: border-box; }
+.pill.small { font-size: .7rem; padding: 1px 7px; }
+.msg { min-height: 1.2em; font-size: .85rem; color: var(--muted); margin: 8px 0 0; }

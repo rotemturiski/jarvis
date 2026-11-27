@@ -5,11 +5,12 @@
  * cache-first; everything else (the Apps Script API) is network-only,
  * because stale tasks are worse than an error message.
  */
-const VERSION = 'jarvis-spike-v1';
+const VERSION = 'jarvis-spike-v2';
 const SHELL = [
   './',
   './index.html',
   './app.js',
+  './todoist.js',
   './styles.css',
   './manifest.webmanifest',
   './icons/icon-192.png',

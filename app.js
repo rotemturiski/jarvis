@@ -9,9 +9,38 @@
 const LS_URL = 'jarvis.execUrl';
 const LS_TOKEN = 'jarvis.token';
 const LS_MOCK = 'jarvis.mock';
+const LS_TODOIST = 'jarvis.todoistToken';
 
 const $ = (id) => document.getElementById(id);
 const state = { data: null, mock: false, wakeLock: null, recognition: null };
+
+/* Two independent sources. Either one alone is a working dashboard.
+ *   Todoist     -> tasks. Called straight from this page: the v1 API sends
+ *                  Access-Control-Allow-Origin and allows Authorization.
+ *   Apps Script -> calendar, free windows, alarm queue. Required, because a
+ *                  Google Calendar ICS sends no CORS headers at all and a
+ *                  browser cannot read it ("TypeError: Failed to fetch").
+ * Tasks have exactly one owner: Todoist if its token is set, else the Sheet. */
+const hasApi = () => !!(localStorage.getItem(LS_URL) && localStorage.getItem(LS_TOKEN));
+const hasTodoist = () => !!localStorage.getItem(LS_TODOIST);
+const todoistToken = () => localStorage.getItem(LS_TODOIST) || '';
+const todoistOwnsTasks = () => hasTodoist() && !state.mock;
+
+/* Turn a thrown Error into something readable on a wall from two metres away. */
+const TODOIST_ERRORS = {
+  todoist_unauthorized: 'הטוקן של Todoist נדחה — צריך להחליף אותו בהגדרות',
+  todoist_forbidden: 'ל-Todoist אין הרשאה לטוקן הזה',
+  todoist_rate_limited: 'Todoist הגביל קצב — ננסה שוב ברענון הבא',
+  todoist_bad_json: 'Todoist החזיר תשובה לא תקינה'
+};
+function humanError(e) {
+  const m = (e && e.message) || String(e);
+  if (TODOIST_ERRORS[m]) return TODOIST_ERRORS[m];
+  if (m === 'not_configured') return 'לא מחובר';
+  if (/^todoist_http_/.test(m)) return 'Todoist החזיר שגיאה ' + m.replace('todoist_http_', '');
+  if (/Failed to fetch|NetworkError|load failed/i.test(m)) return 'אין רשת';
+  return m;
+}
 
 /* ============================================================
  * API — POST, text/plain, token in the body.
@@ -147,14 +176,45 @@ function formatMinutes(m) {
   return `${r} דקות`;
 }
 
-function renderDigest(d) {
+/* The digest is assembled from whatever is actually connected. The calendar
+ * half comes from Apps Script, where the events are; the task half is counted
+ * here, where Todoist is read. A missing half is named, never guessed at. */
+function renderDigest(m) {
+  const d = m.digest || {};
   const parts = [];
-  parts.push(`${d.eventCount} פגישות`);
-  parts.push(`${d.urgentCount} משימות דחופות`);
-  if (d.overdueCount) parts.push(`${d.overdueCount} באיחור`);
-  if (d.longestFree) parts.push(`חלון פנוי של ${formatMinutes(d.longestFree.minutes)} ב-${d.longestFree.label}`);
+
+  if (m.calendarOk) {
+    parts.push(`${d.eventCount || 0} פגישות`);
+  }
+  if (m.tasksOk) {
+    parts.push(`${d.urgentCount || 0} משימות דחופות`);
+    if (d.overdueCount) parts.push(`${d.overdueCount} באיחור`);
+  }
+  if (m.calendarOk && d.longestFree) {
+    parts.push(`חלון פנוי של ${formatMinutes(d.longestFree.minutes)} ב-${d.longestFree.label}`);
+  }
+
+  if (!parts.length) {
+    $('digestLine').textContent = 'שום מקור לא מחובר';
+    $('digestNext').textContent = 'פתח ⚙ והוסף טוקן Todoist, או את כתובת ה-Apps Script';
+    return;
+  }
+
   $('digestLine').textContent = parts.join(' · ');
-  $('digestNext').textContent = d.next ? `הבא: ${d.next.title} ב-${d.next.startLabel}` : 'אין עוד פגישות היום';
+
+  // The second line says what is missing, so a half-connected board never
+  // reads as a complete picture of the day.
+  const gaps = [];
+  if (!m.calendarOk) gaps.push(m.errors.api ? 'היומן: ' + m.errors.api : 'היומן לא מחובר');
+  if (!m.tasksOk) gaps.push(m.errors.tasks ? 'משימות: ' + m.errors.tasks : 'משימות לא מחוברות');
+
+  if (gaps.length) {
+    $('digestNext').textContent = gaps.join(' · ');
+  } else {
+    $('digestNext').textContent = d.next
+      ? `הבא: ${d.next.title} ב-${d.next.startLabel}`
+      : 'אין עוד פגישות היום';
+  }
 }
 
 function renderList(el, items, renderItem, emptyText) {
@@ -169,21 +229,27 @@ function renderList(el, items, renderItem, emptyText) {
   items.forEach(it => el.appendChild(renderItem(it)));
 }
 
-function render(data) {
-  state.data = data;
-  renderDigest(data.digest);
+const SOURCE_HE = { todoist: 'Todoist', sheet: 'Sheet', demo: 'דמו' };
 
-  $('eventsCount').textContent = data.events.length;
-  renderList($('events'), data.events, (ev) => {
+function render(m) {
+  state.data = m;
+  renderDigest(m);
+
+  $('demoBanner').hidden = !m.mock;
+
+  $('eventsCount').textContent = m.calendarOk ? m.events.length : '';
+  renderList($('events'), m.calendarOk ? m.events : [], (ev) => {
     const li = document.createElement('li');
     li.innerHTML = `<span class="time">${ev.allDay ? 'כל היום' : ev.startLabel}</span>
       <span class="title">${escapeHtml(ev.title)}</span>`;
     if (ev.location) li.querySelector('.title').title = ev.location;
     return li;
-  }, 'אין אירועים היום');
+  }, m.calendarOk ? 'אין אירועים היום' : (m.errors.api || 'היומן לא מחובר — שלב א׳ ב-README'));
 
-  $('tasksCount').textContent = data.tasks.length;
-  renderList($('tasks'), data.tasks, (t) => {
+  $('tasksSource').textContent = m.tasksOk ? (SOURCE_HE[m.taskSource] || '') : '';
+  $('tasksSource').className = 'pill small ' + (m.taskSource === 'demo' ? 'warn' : 'ok');
+  $('tasksCount').textContent = m.tasksOk ? m.tasks.length : '';
+  renderList($('tasks'), m.tasksOk ? m.tasks : [], (t) => {
     const li = document.createElement('li');
     li.className = t.isOverdue ? 'overdue' : '';
     const btn = document.createElement('button');
@@ -192,8 +258,8 @@ function render(data) {
     btn.textContent = '○';
     btn.onclick = async () => {
       btn.disabled = true;
-      try { await api('completeTask', { id: t.id }); await load(); }
-      catch (e) { toast('שגיאה: ' + e.message); btn.disabled = false; }
+      try { await completeTask(t.id); await load(); }
+      catch (e) { toast('שגיאה: ' + humanError(e)); btn.disabled = false; }
     };
     const span = document.createElement('span');
     span.className = 'title';
@@ -203,13 +269,13 @@ function render(data) {
     meta.textContent = [t.priority !== 'normal' ? t.priority : '', t.due || ''].filter(Boolean).join(' · ');
     li.append(btn, span, meta);
     return li;
-  }, 'אין משימות פתוחות');
+  }, m.tasksOk ? 'אין משימות פתוחות' : (m.errors.tasks || 'לא מחובר — הוסף טוקן Todoist ב-⚙'));
 
-  renderList($('free'), data.freeWindows, (w) => {
+  renderList($('free'), m.calendarOk ? m.freeWindows : [], (w) => {
     const li = document.createElement('li');
     li.innerHTML = `<span class="time">${w.label}</span><span class="title">${formatMinutes(w.minutes)}</span>`;
     return li;
-  }, 'אין חלון פנוי של חצי שעה ומעלה');
+  }, m.calendarOk ? 'אין חלון פנוי של חצי שעה ומעלה' : 'דורש את היומן');
 
   // Real command status from the server. Never fake this: an alarm the user
   // believes was set, but which the phone never picked up, is how you oversleep.
@@ -218,7 +284,7 @@ function render(data) {
     claimed: 'נאסף ע"י הטלפון, מחכה לאישור',
     done: 'בוצע'
   };
-  renderList($('commands'), data.commands || [], (c) => {
+  renderList($('commands'), m.calendarOk ? (m.commands || []) : [], (c) => {
     const li = document.createElement('li');
     li.className = c.status === 'done' ? '' : (c.status === 'pending' ? 'overdue' : '');
     const when = c.payload && c.payload.hour !== undefined
@@ -228,22 +294,81 @@ function render(data) {
       <span class="title">${escapeHtml(STATUS_HE[c.status] || c.status)}</span>
       <span class="meta">${escapeHtml(c.doneAt || c.createdAt || '')}</span>`;
     return li;
-  }, 'אין פקודות');
+  }, m.calendarOk ? 'אין פקודות' : 'דורש את ה-Apps Script');
 
-  $('mode').textContent = state.mock ? 'דמו' : (data.cached ? 'cache' : 'חי');
-  $('mode').className = 'pill ' + (state.mock ? 'warn' : 'ok');
+  // The pill states what you are looking at, with no optimism.
+  let label, cls;
+  if (m.mock) { label = 'דמו'; cls = 'warn'; }
+  else if (m.calendarOk && m.tasksOk) { label = m.cached ? 'cache' : 'חי'; cls = 'ok'; }
+  else if (m.calendarOk || m.tasksOk) { label = 'חלקי'; cls = 'warn'; }
+  else { label = 'לא מחובר'; cls = 'bad'; }
+  $('mode').textContent = label;
+  $('mode').className = 'pill ' + cls;
 }
 
+/* ---------- Writes go to whoever owns tasks ---------- */
+async function completeTask(id) {
+  if (todoistOwnsTasks()) return JarvisTodoist.completeTask(todoistToken(), id);
+  return api('completeTask', { id });
+}
+async function addTask(task) {
+  if (todoistOwnsTasks()) return JarvisTodoist.addTask(todoistToken(), task);
+  return api('addTask', { title: task.title, priority: task.priority, dueDate: task.dueDate });
+}
+
+/* One source failing must not blank the other. Each is fetched and reported
+ * on its own; the model carries explicit ok flags so render() never has to
+ * guess whether an empty array means "nothing today" or "not connected". */
 async function load() {
-  try {
-    const data = await api('today');
-    render(data);
-  } catch (e) {
-    $('digestLine').textContent = 'שגיאה בטעינה';
-    $('digestNext').textContent = e.message;
-    $('mode').textContent = 'שגיאה';
-    $('mode').className = 'pill bad';
+  const m = {
+    mock: state.mock,
+    events: [], freeWindows: [], commands: [], tasks: [],
+    taskSource: null, digest: {}, errors: {},
+    calendarOk: false, tasksOk: false, cached: false
+  };
+
+  const jobs = [];
+
+  if (hasApi() || state.mock) {
+    jobs.push(api('today').then(
+      (server) => {
+        m.events = server.events || [];
+        m.freeWindows = server.freeWindows || [];
+        m.commands = server.commands || [];
+        m.cached = !!server.cached;
+        m.calendarOk = true;
+        // Keep only the calendar half of the server's digest; the task half is
+        // recomputed below from whoever actually owns tasks.
+        const d = server.digest || {};
+        m.digest.eventCount = d.eventCount;
+        m.digest.next = d.next;
+        m.digest.longestFree = d.longestFree;
+        if (!todoistOwnsTasks()) {
+          m.tasks = server.tasks || [];
+          m.taskSource = state.mock ? 'demo' : 'sheet';
+          m.tasksOk = true;
+          m.digest.overdueCount = d.overdueCount;
+          m.digest.urgentCount = d.urgentCount;
+        }
+      },
+      (e) => { m.errors.api = humanError(e); }
+    ));
   }
+
+  if (todoistOwnsTasks()) {
+    jobs.push(JarvisTodoist.fetchTasks(todoistToken()).then(
+      (tasks) => {
+        m.tasks = tasks;
+        m.taskSource = 'todoist';
+        m.tasksOk = true;
+        Object.assign(m.digest, JarvisTodoist.counts(tasks));
+      },
+      (e) => { m.errors.tasks = humanError(e); }
+    ));
+  }
+
+  await Promise.all(jobs);
+  render(m);
 }
 
 function escapeHtml(s) {
@@ -263,7 +388,8 @@ function toast(msg) {
  * ============================================================ */
 const CHECKS = [
   { id: 'secure', label: 'Secure context + origin', auto: true, run: checkSecure },
-  { id: 'api', label: 'חיבור ל-Apps Script (POST round-trip)', auto: true, run: checkApi },
+  { id: 'api', label: 'יומן — Apps Script (POST round-trip)', auto: true, run: checkApi },
+  { id: 'todoist', label: 'משימות — Todoist ישירות מהדפדפן', auto: true, run: checkTodoist },
   { id: 'tts', label: 'הקראה בעברית — speechSynthesis (he / iw)', auto: true, run: checkTts, manual: 'השמע', manualRun: speakHebrew },
   { id: 'wakelock', label: 'Screen Wake Lock — המסך לא נכבה', auto: true, run: checkWakeLock },
   { id: 'pwa', label: 'PWA — service worker + מסך מלא', auto: true, run: checkPwa },
@@ -310,13 +436,38 @@ async function checkSecure() {
 }
 
 async function checkApi() {
+  if (!hasApi() && !state.mock) {
+    // Not an failure: the calendar backend is optional until he wants the
+    // calendar, free windows or the alarm queue.
+    setCheck('api', null, 'לא מוגדר — נדרש ליומן ולשעון המעורר (שלב א׳)');
+    return;
+  }
   try {
     const t0 = performance.now();
     const r = await api('ping');
     const ms = Math.round(performance.now() - t0);
     setCheck('api', true, `${ms}ms · ${r.calendar || ''} · ${r.timezone || ''}${state.mock ? ' (דמו)' : ''}`);
   } catch (e) {
-    setCheck('api', false, e.message);
+    setCheck('api', false, humanError(e));
+  }
+}
+
+/* Proves the thing curl cannot: that this origin may call Todoist from a
+ * browser, with the Authorization header, and read the body back. */
+async function checkTodoist() {
+  if (!hasTodoist()) {
+    setCheck('todoist', null, 'לא מוגדר — הדבק טוקן ב-⚙ והמשימות יהיו אמיתיות');
+    return;
+  }
+  try {
+    const t0 = performance.now();
+    const tasks = await JarvisTodoist.fetchTasks(todoistToken());
+    const ms = Math.round(performance.now() - t0);
+    const c = JarvisTodoist.counts(tasks);
+    setCheck('todoist', true,
+      `${ms}ms · ${tasks.length} משימות פתוחות · ${c.overdueCount} באיחור · CORS ישירות מהדפדפן`);
+  } catch (e) {
+    setCheck('todoist', false, humanError(e));
   }
 }
 
@@ -486,11 +637,22 @@ function buildReport() {
 /* ============================================================
  * BOOT
  * ============================================================ */
+function setPill(el, connected) {
+  el.textContent = connected ? 'מחובר' : 'לא מחובר';
+  el.className = 'pill ' + (connected ? 'ok' : 'warn');
+}
+
 function showSetup() {
   $('setup').hidden = false;
   $('app').hidden = true;
   $('setupUrl').value = localStorage.getItem(LS_URL) || '';
   $('setupToken').value = localStorage.getItem(LS_TOKEN) || '';
+  // Never render a stored secret back into the field. "מחובר" is the only
+  // confirmation needed, and a token on a wall-mounted screen is a liability.
+  $('setupTodoist').value = '';
+  $('setupTodoist').placeholder = hasTodoist() ? 'מחובר — הדבק טוקן חדש כדי להחליף' : '40 תווים';
+  setPill($('setupTodoistState'), hasTodoist());
+  setPill($('setupApiState'), hasApi());
 }
 
 function showApp() {
@@ -504,9 +666,9 @@ function showApp() {
 
 function boot() {
   state.mock = localStorage.getItem(LS_MOCK) === '1';
-  const configured = localStorage.getItem(LS_URL) && localStorage.getItem(LS_TOKEN);
 
-  if (!configured && !state.mock) { showSetup(); } else { showApp(); }
+  // Either source on its own is enough to show a useful board.
+  if (!hasApi() && !hasTodoist() && !state.mock) { showSetup(); } else { showApp(); }
 
   $('setupSave').onclick = async () => {
     const url = $('setupUrl').value.trim();
@@ -521,17 +683,69 @@ function boot() {
     state.mock = false;
     $('setupMsg').textContent = 'בודק…';
     try {
-      await api('ping');
-      showApp();
+      const r = await api('ping');
+      $('setupMsg').textContent = `מחובר · ${r.calendar || ''} · ${r.timezone || ''}`;
+      setPill($('setupApiState'), true);
     } catch (e) {
-      $('setupMsg').textContent = 'נכשל: ' + e.message;
+      // Leave the values in place so a typo can be corrected rather than retyped.
+      $('setupMsg').textContent = 'נכשל: ' + humanError(e);
+      setPill($('setupApiState'), false);
     }
+  };
+
+  $('setupApiClear').onclick = () => {
+    localStorage.removeItem(LS_URL);
+    localStorage.removeItem(LS_TOKEN);
+    $('setupMsg').textContent = 'נותק';
+    showSetup();
+  };
+
+  /* The token is typed here by the user and stored on this device only.
+   * It is verified with one real call before being called "connected":
+   * a saved token that turns out to be wrong is how a wall quietly goes stale. */
+  $('setupTodoistSave').onclick = async () => {
+    const token = $('setupTodoist').value.trim();
+    if (!token) return ($('setupTodoistMsg').textContent = 'הדבק טוקן');
+    $('setupTodoistMsg').textContent = 'בודק מול Todoist…';
+    try {
+      await JarvisTodoist.ping(token);
+      localStorage.setItem(LS_TODOIST, token);
+      localStorage.removeItem(LS_MOCK);
+      state.mock = false;
+      $('setupTodoist').value = '';
+      $('setupTodoistMsg').textContent = 'מחובר — המשימות ייקראו מ-Todoist';
+      setPill($('setupTodoistState'), true);
+    } catch (e) {
+      $('setupTodoistMsg').textContent = 'נכשל: ' + humanError(e);
+      setPill($('setupTodoistState'), hasTodoist());
+    }
+  };
+
+  $('setupTodoistClear').onclick = () => {
+    localStorage.removeItem(LS_TODOIST);
+    $('setupTodoist').value = '';
+    $('setupTodoistMsg').textContent = 'נותק';
+    showSetup();
+  };
+
+  $('setupDone').onclick = () => {
+    if (!hasApi() && !hasTodoist()) {
+      return ($('setupTodoistMsg').textContent = 'חבר לפחות מקור אחד, או בחר מצב דמו');
+    }
+    showApp();
   };
 
   $('setupMock').onclick = () => {
     localStorage.setItem(LS_MOCK, '1');
     state.mock = true;
     showApp();
+  };
+
+  $('demoExit').onclick = () => {
+    localStorage.removeItem(LS_MOCK);
+    state.mock = false;
+    if (!hasApi() && !hasTodoist()) showSetup(); else load();
+    $('demoBanner').hidden = true;
   };
 
   $('settings').onclick = showSetup;
@@ -550,7 +764,7 @@ function boot() {
     const title = $('addTitle').value.trim();
     if (!title) return;
     try {
-      await api('addTask', {
+      await addTask({
         title,
         priority: $('addPriority').value,
         dueDate: $('addDue').value || ''
@@ -558,7 +772,7 @@ function boot() {
       $('addTitle').value = '';
       $('addDue').value = '';
       await load();
-    } catch (err) { toast('שגיאה: ' + err.message); }
+    } catch (err) { toast('שגיאה: ' + humanError(err)); }
   };
 
   $('alarmForm').onsubmit = async (e) => {

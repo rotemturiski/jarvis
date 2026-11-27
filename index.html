@@ -12,25 +12,60 @@
 </head>
 <body>
 
-<!-- ========== FIRST RUN: exec URL + token, stored in localStorage ========== -->
+<!-- ========== FIRST RUN ==========
+     Two independent sources, each usable on its own:
+       Todoist  -> tasks,    straight from the browser (it sends CORS)
+       Apps Script -> calendar + alarm queue (Calendar ICS sends no CORS)
+     Everything is stored in this device's localStorage only.
+================================================================= -->
 <section id="setup" class="screen" hidden>
   <h1>JARVIS 0.1</h1>
-  <p class="muted">חיבור ראשוני. שני הערכים נשמרים רק במכשיר הזה (localStorage) ולא נשלחים לשום מקום חוץ מה-Apps Script שלך.</p>
-  <label>כתובת ה-Web App (מסתיימת ב-<code>/exec</code>)
-    <input id="setupUrl" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" spellcheck="false">
-  </label>
-  <label>Token (מהלוג של <code>setup()</code>)
-    <input id="setupToken" type="text" placeholder="32 תווים" autocomplete="off" spellcheck="false">
-  </label>
-  <div class="row">
-    <button id="setupSave" class="primary">שמור והתחבר</button>
-    <button id="setupMock" class="ghost">הרץ במצב דמו (בלי שרת)</button>
+  <p class="muted">שני מקורות נפרדים. כל אחד עובד בנפרד — אפשר לחבר רק אחד מהם ולהתחיל.</p>
+
+  <div class="card setup-card">
+    <h2>משימות — Todoist <span id="setupTodoistState" class="pill"></span></h2>
+    <p class="muted small">נקרא ישירות מהדפדפן, בלי שרת ובלי התקנה. הטוקן: Todoist → Settings → Integrations → Developer → API token.</p>
+    <label>API token
+      <input id="setupTodoist" type="text" inputmode="latin" placeholder="40 תווים" autocomplete="off" spellcheck="false">
+    </label>
+    <div class="row">
+      <button id="setupTodoistSave" class="primary">חבר את Todoist</button>
+      <button id="setupTodoistClear" class="ghost">נתק</button>
+    </div>
+    <p id="setupTodoistMsg" class="msg" role="status"></p>
   </div>
-  <p id="setupMsg" class="msg" role="status"></p>
+
+  <div class="card setup-card">
+    <h2>יומן ושעון מעורר — Apps Script <span id="setupApiState" class="pill"></span></h2>
+    <p class="muted small">יומן גוגל לא מאפשר קריאה ישירה מדפדפן, ולכן החלק הזה דורש את ההקמה בשלב א׳ ב-README. גם תור הפקודות לשעון המעורר עובר כאן.</p>
+    <label>כתובת ה-Web App (מסתיימת ב-<code>/exec</code>)
+      <input id="setupUrl" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" spellcheck="false">
+    </label>
+    <label>Token (מהלוג של <code>setup()</code>)
+      <input id="setupToken" type="text" placeholder="32 תווים" autocomplete="off" spellcheck="false">
+    </label>
+    <div class="row">
+      <button id="setupSave" class="primary">חבר את היומן</button>
+      <button id="setupApiClear" class="ghost">נתק</button>
+    </div>
+    <p id="setupMsg" class="msg" role="status"></p>
+  </div>
+
+  <div class="row">
+    <button id="setupDone" class="primary">המשך לדשבורד</button>
+    <button id="setupMock" class="ghost">מצב דמו — נתונים מומצאים</button>
+  </div>
 </section>
 
 <!-- ========== MAIN ========== -->
 <main id="app" class="screen" hidden>
+
+  <!-- Demo mode has to be impossible to mistake for real data. A wall display
+       showing invented meetings is worse than one showing nothing. -->
+  <div id="demoBanner" class="demo-banner" hidden>
+    מצב דמו — כל הנתונים בעמוד הזה מומצאים
+    <button id="demoExit" class="ghost small">צא ממצב דמו</button>
+  </div>
 
   <header class="topbar">
     <div>
@@ -58,7 +93,7 @@
     </div>
 
     <div class="card">
-      <h2>משימות <span id="tasksCount" class="count"></span></h2>
+      <h2>משימות <span id="tasksCount" class="count"></span> <span id="tasksSource" class="pill small"></span></h2>
       <ul id="tasks" class="list"></ul>
       <form id="addForm" class="addform" autocomplete="off">
         <input id="addTitle" placeholder="משימה חדשה…" required>
@@ -107,6 +142,7 @@
   </footer>
 </main>
 
+<script src="todoist.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

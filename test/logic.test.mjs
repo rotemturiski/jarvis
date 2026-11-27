@@ -118,11 +118,12 @@ console.log('\n--- buildDigest_ ---');
   check('empty day does not crash', d.eventCount === 1 && d.urgentCount === 0);
 }
 
-console.log('\n--- TODOIST_PRIORITY mapping ---');
+console.log('\n--- the server must not hold a second Todoist client ---');
 {
-  const m = sandbox.TODOIST_PRIORITY;
-  check('4 maps to urgent', m[4] === 'urgent', m[4]);
-  check('1 maps to low', m[1] === 'low', m[1]);
+  // Todoist is read by the browser (todoist.js, covered by todoist.test.mjs).
+  // Two implementations of one task list drift, and the stale one shows on a wall.
+  check('Code.gs has no Todoist code path', !/todoistFetch_|TODOIST_V1|readTasksTodoist_/.test(src));
+  check('Code.gs still owns the calendar', typeof sandbox.computeFreeWindows_ === 'function');
 }
 
 console.log(`\n${pass} passed, ${fail} failed\n`);
