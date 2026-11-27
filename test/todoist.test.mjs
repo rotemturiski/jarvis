@@ -48,9 +48,57 @@ console.log('\n--- dueDate: date-only vs timed ---');
     T.dueDate({ due: { date: '2026-11-27T14:00:00' } }) === '2026-11-27',
     T.dueDate({ due: { date: '2026-11-27T14:00:00' } }));
   check('datetime field is read when date is absent',
-    T.dueDate({ due: { datetime: '2026-11-27T14:00:00Z' } }) === '2026-11-27');
+    T.dueDate({ due: { datetime: '2026-11-27T12:00:00Z' } }) === '2026-11-27');
   check('no due date is empty, not undefined',
     T.dueDate({}) === '' && T.dueDate({ due: null }) === '');
+
+  /* The API documents three shapes, and the third is a trap:
+   *   YYYY-MM-DD / YYYY-MM-DDTHH:MM:SS (floating, user's own timezone)
+   *   YYYY-MM-DDTHH:MM:SSZ             "stored in UTC"
+   * Truncating the UTC form to ten characters dates a 23:00Z task to the
+   * previous day anywhere east of Greenwich, and the wall then calls a task
+   * due tonight overdue. */
+  const lateUtc = '2026-11-27T23:00:00Z';
+  const localDay = T.ymd(new Date(lateUtc));
+  check('a UTC timestamp converts to the local date, not the UTC one',
+    T.dueDate({ due: { date: lateUtc } }) === localDay,
+    `got ${T.dueDate({ due: { date: lateUtc } })}, local day is ${localDay}`);
+  if (new Date(lateUtc).getTimezoneOffset() < 0) {
+    // Only meaningful east of UTC, which includes Israel, where this runs.
+    check('and east of UTC that is genuinely a different day from the slice',
+      T.dueDate({ due: { date: lateUtc } }) !== lateUtc.slice(0, 10),
+      `slice would have said ${lateUtc.slice(0, 10)}`);
+  }
+  check('an explicit offset is handled too',
+    T.dueDate({ due: { date: '2026-11-27T23:00:00+00:00' } }) === T.ymd(new Date('2026-11-27T23:00:00+00:00')));
+  check('a floating datetime is NOT shifted',
+    T.dueDate({ due: { date: '2026-11-27T23:00:00' } }) === '2026-11-27');
+}
+
+console.log('\n--- priority: 1 is the default, not "low" ---');
+{
+  /* Docs: "a number between 1 and 4, 4 for very urgent and 1 for natural",
+   * and "very urgent is the priority 1 on clients. So, p1 will return 4".
+   * Getting this backwards labels every unflagged task "low" on the wall, and
+   * writes a flag into his real Todoist that he never set. */
+  check('4 is urgent', T.PRIORITY[4] === 'urgent', T.PRIORITY[4]);
+  check('3 is high', T.PRIORITY[3] === 'high', T.PRIORITY[3]);
+  check('2 is medium', T.PRIORITY[2] === 'medium', T.PRIORITY[2]);
+  check('1 is normal — the unflagged default, never "low"',
+    T.PRIORITY[1] === 'normal', T.PRIORITY[1]);
+  check('nothing maps to low, which only Sheet tasks use',
+    !Object.values(T.PRIORITY).includes('low'), JSON.stringify(T.PRIORITY));
+
+  check('writing "normal" sends 1, leaving the task unflagged',
+    T.TO_TODOIST_PRIORITY.normal === 1, String(T.TO_TODOIST_PRIORITY.normal));
+  check('writing "urgent" sends 4', T.TO_TODOIST_PRIORITY.urgent === 4);
+
+  // The order on screen must still follow Todoist's own 4 > 3 > 2 > 1.
+  const ordered = [1, 2, 3, 4].map(p => T.normalize({ id: p, content: 'p' + p, priority: p }, TODAY));
+  T.sort(ordered);
+  check('sorting keeps Todoist order: 4, 3, 2, 1',
+    ordered.map(t => t.title).join(',') === 'p4,p3,p2,p1',
+    ordered.map(t => t.title).join(','));
 }
 
 console.log('\n--- normalize ---');
@@ -63,7 +111,8 @@ console.log('\n--- normalize ---');
 
   const late = T.normalize({ id: 2, content: 'late', priority: 1, due: { date: '2026-11-20' } }, TODAY);
   check('an earlier date is overdue', late.isOverdue === true && late.isToday === false);
-  check('priority 1 is low', late.priority === 'low', late.priority);
+  check('an unflagged task reads as normal, so it gets no label on the wall',
+    late.priority === 'normal', late.priority);
 
   const undated = T.normalize({ id: 3, content: 'someday', priority: 2 }, TODAY);
   check('an undated task is neither today nor overdue',

@@ -29,10 +29,22 @@
    * Anything due later is deliberately out — a wall display is about today. */
   var FILTER = 'overdue | today | no date';
 
-  /* Todoist counts priority downwards: 4 is p1 (urgent) in the UI, 1 is p4. */
-  var PRIORITY = { 4: 'urgent', 3: 'high', 2: 'normal', 1: 'low' };
-  var TO_TODOIST_PRIORITY = { urgent: 4, high: 3, normal: 2, low: 1 };
-  var PRIORITY_RANK = { urgent: 0, high: 1, normal: 2, low: 3 };
+  /* Priority is inverted relative to the app, and 1 is the DEFAULT, not "low".
+   * Straight from the API reference:
+   *   "The priority of the task (a number between 1 and 4, 4 for very urgent
+   *    and 1 for natural)."
+   *   "Note: Keep in mind that `very urgent` is the priority 1 on clients.
+   *    So, `p1` will return `4` in the API."
+   * So API 1 is every task he never flagged. Mapping it to 'low' would stamp
+   * "low" on almost every row of the wall, and sending 2 for "רגיל" would put
+   * a p3 flag on a task in his real Todoist that he never asked for.
+   * The order 4 > 3 > 2 > 1 is preserved by the ranks below. */
+  var PRIORITY = { 4: 'urgent', 3: 'high', 2: 'medium', 1: 'normal' };
+  var TO_TODOIST_PRIORITY = { urgent: 4, high: 3, medium: 2, normal: 1 };
+
+  /* 'low' is not reachable from Todoist; it exists for Sheet-sourced tasks,
+   * which use urgent/high/normal/low. The two sources are never mixed. */
+  var PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, normal: 3, low: 4 };
 
   var PAGE_LIMIT = 200;
   var MAX_PAGES = 20;   // a bad cursor must not spin forever on a wall display
@@ -43,15 +55,25 @@
       String(d.getDate()).padStart(2, '0');
   }
 
-  /* due.date is 'YYYY-MM-DD' for a date-only task, but a full local datetime
-   * ('2026-11-27T14:00:00') once the task has a time on it. Comparing the raw
-   * string against a 'YYYY-MM-DD' today would make every timed task look
-   * overdue, so keep the date part only. */
+  /* The API documents three shapes for due.date, and they are not interchangeable:
+   *   YYYY-MM-DD             full-day task
+   *   YYYY-MM-DDTHH:MM:SS    floating - already in the user's own timezone
+   *   YYYY-MM-DDTHH:MM:SSZ   fixed - "stored in UTC" (RFC 3339)
+   * Slicing the first ten characters is right for the first two and wrong for
+   * the third: in Israel (UTC+2/+3) a task due 23:00Z is 01:00 tomorrow local,
+   * so the slice dates it yesterday and the wall calls it overdue. The overdue
+   * count is the one number on this display that has to be right, so convert
+   * any absolute timestamp to a local date instead of truncating it. */
   function dueDate(task) {
     var due = task && task.due;
     if (!due) return '';
-    var raw = due.date || due.datetime || '';
-    return String(raw).slice(0, 10);
+    var raw = String(due.date || due.datetime || '');
+    if (!raw) return '';
+    if (/[zZ]$/.test(raw) || /[+-]\d{2}:?\d{2}$/.test(raw)) {
+      var d = new Date(raw);
+      if (!isNaN(d.getTime())) return ymd(d);
+    }
+    return raw.slice(0, 10);
   }
 
   function normalize(task, todayYmd) {
@@ -144,7 +166,8 @@
     opts = opts || {};
     var body = { content: String(task.title || '').trim() };
     if (!body.content) return Promise.reject(new Error('empty_title'));
-    body.priority = TO_TODOIST_PRIORITY[task.priority] || 2;
+    // Default to 1 = natural. Anything else silently flags a task he did not flag.
+    body.priority = TO_TODOIST_PRIORITY[task.priority] || 1;
     if (task.dueDate) body.due_date = task.dueDate;   // 'YYYY-MM-DD'
     return request(token, '/tasks', { method: 'POST', body: body }, opts.fetch || root.fetch)
       .then(function (created) {

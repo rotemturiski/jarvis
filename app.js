@@ -157,6 +157,10 @@ function ymd(d) {
  * DASHBOARD
  * ============================================================ */
 function startClock() {
+  // showApp() runs on every return from ⚙, and a second interval would make
+  // the anti-burn-in nudge fight itself.
+  if (state.clockStarted) return;
+  state.clockStarted = true;
   const tick = () => {
     const now = new Date();
     $('clock').textContent = now.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
@@ -231,6 +235,10 @@ function renderList(el, items, renderItem, emptyText) {
 
 const SOURCE_HE = { todoist: 'Todoist', sheet: 'Sheet', demo: 'דמו' };
 
+/* 'normal' is deliberately absent: it is the default state of most tasks, and
+ * labelling every ordinary row adds noise without adding information. */
+const PRIORITY_HE = { urgent: 'דחוף', high: 'גבוה', medium: 'בינוני', low: 'נמוך' };
+
 function render(m) {
   state.data = m;
   renderDigest(m);
@@ -266,7 +274,7 @@ function render(m) {
     span.textContent = t.title;
     const meta = document.createElement('span');
     meta.className = 'meta';
-    meta.textContent = [t.priority !== 'normal' ? t.priority : '', t.due || ''].filter(Boolean).join(' · ');
+    meta.textContent = [PRIORITY_HE[t.priority] || '', t.due || ''].filter(Boolean).join(' · ');
     li.append(btn, span, meta);
     return li;
   }, m.tasksOk ? 'אין משימות פתוחות' : (m.errors.tasks || 'לא מחובר — הוסף טוקן Todoist ב-⚙'));
@@ -313,7 +321,10 @@ async function completeTask(id) {
 }
 async function addTask(task) {
   if (todoistOwnsTasks()) return JarvisTodoist.addTask(todoistToken(), task);
-  return api('addTask', { title: task.title, priority: task.priority, dueDate: task.dueDate });
+  // The Sheet knows urgent/high/normal/low and has no 'medium'; an unknown
+  // value would land in the sheet and break sortTasks_ ranking.
+  const priority = task.priority === 'medium' ? 'normal' : task.priority;
+  return api('addTask', { title: task.title, priority, dueDate: task.dueDate });
 }
 
 /* One source failing must not blank the other. Each is fetched and reported

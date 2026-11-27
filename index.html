@@ -100,11 +100,13 @@
       <ul id="tasks" class="list"></ul>
       <form id="addForm" class="addform" autocomplete="off">
         <input id="addTitle" placeholder="משימה חדשה…" required>
+        <!-- Mirrors Todoist's four levels. "רגיל" is p4/natural: no flag at all,
+             which is what an unflagged task must stay when added from here. -->
         <select id="addPriority" aria-label="עדיפות">
           <option value="normal">רגיל</option>
           <option value="urgent">דחוף</option>
           <option value="high">גבוה</option>
-          <option value="low">נמוך</option>
+          <option value="medium">בינוני</option>
         </select>
         <input id="addDue" type="date" aria-label="תאריך יעד">
         <button class="primary" type="submit">הוסף</button>
