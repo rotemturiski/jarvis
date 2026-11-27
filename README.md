@@ -21,7 +21,19 @@ index.html / app.js / styles.css   הממשק (נפרס ל-GitHub Pages, origin 
 manifest.webmanifest / sw.js       PWA: מסך מלא + cache ל-offline
 icons/                             אייקונים
 apps-script/Code.gs                ה-Backend כולו
+test/logic.test.mjs                בדיקות ללוגיקת השרת
 ```
+
+### בדיקות
+
+```powershell
+node test/logic.test.mjs
+```
+
+מריץ את הלוגיקה הטהורה של `Code.gs` ב-Node עם stubs ל-Apps Script, בלי פריסה ובלי חשבון גוגל.
+מכסה את חישוב החלונות הפנויים (פגישות חופפות, אירועי כל-היום, פגישה שכבר הסתיימה, סוף יום),
+את מיון המשימות ואת בניית הסיכום היומי. 20 בדיקות, כולן עוברות.
+כדאי להריץ אחרי כל שינוי ב-`Code.gs` ולפני שמעלים גרסה חדשה ל-Apps Script.
 
 ההפרדה בין ה-Frontend ל-Apps Script היא מכוונת. Apps Script מגיש HTML בתוך iframe
 שאין שליטה על ה-attributes שלו, מה שעלול לחסום מיקרופון ו-wake lock, ואין בו
