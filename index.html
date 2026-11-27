@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14">
+<title>JARVIS 0.1 — Spike</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ========== FIRST RUN: exec URL + token, stored in localStorage ========== -->
+<section id="setup" class="screen" hidden>
+  <h1>JARVIS 0.1</h1>
+  <p class="muted">חיבור ראשוני. שני הערכים נשמרים רק במכשיר הזה (localStorage) ולא נשלחים לשום מקום חוץ מה-Apps Script שלך.</p>
+  <label>כתובת ה-Web App (מסתיימת ב-<code>/exec</code>)
+    <input id="setupUrl" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" spellcheck="false">
+  </label>
+  <label>Token (מהלוג של <code>setup()</code>)
+    <input id="setupToken" type="text" placeholder="32 תווים" autocomplete="off" spellcheck="false">
+  </label>
+  <div class="row">
+    <button id="setupSave" class="primary">שמור והתחבר</button>
+    <button id="setupMock" class="ghost">הרץ במצב דמו (בלי שרת)</button>
+  </div>
+  <p id="setupMsg" class="msg" role="status"></p>
+</section>
+
+<!-- ========== MAIN ========== -->
+<main id="app" class="screen" hidden>
+
+  <header class="topbar">
+    <div>
+      <div id="clock" class="clock">--:--</div>
+      <div id="date" class="muted small"></div>
+    </div>
+    <div class="topbar-right">
+      <span id="mode" class="pill"></span>
+      <button id="refresh" class="icon" title="רענון" aria-label="רענון">⟳</button>
+      <button id="settings" class="icon" title="הגדרות" aria-label="הגדרות">⚙</button>
+    </div>
+  </header>
+
+  <!-- The digest: the one line the whole product exists for -->
+  <section class="card digest">
+    <h2>מה יש לי היום</h2>
+    <p id="digestLine" class="digest-line">טוען…</p>
+    <p id="digestNext" class="muted small"></p>
+  </section>
+
+  <section class="grid">
+    <div class="card">
+      <h2>היומן <span id="eventsCount" class="count"></span></h2>
+      <ul id="events" class="list"></ul>
+    </div>
+
+    <div class="card">
+      <h2>משימות <span id="tasksCount" class="count"></span></h2>
+      <ul id="tasks" class="list"></ul>
+      <form id="addForm" class="addform" autocomplete="off">
+        <input id="addTitle" placeholder="משימה חדשה…" required>
+        <select id="addPriority" aria-label="עדיפות">
+          <option value="normal">רגיל</option>
+          <option value="urgent">דחוף</option>
+          <option value="high">גבוה</option>
+          <option value="low">נמוך</option>
+        </select>
+        <input id="addDue" type="date" aria-label="תאריך יעד">
+        <button class="primary" type="submit">הוסף</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>חלונות פנויים</h2>
+      <ul id="free" class="list"></ul>
+    </div>
+
+    <!-- Remote control: enqueue a command the Pixel's automation app will execute -->
+    <div class="card">
+      <h2>שליטה מרחוק — שעון מעורר</h2>
+      <p class="muted small">הפקודה נכנסת לתור ב-Sheet. אפליקציית האוטומציה על ה-Pixel מושכת אותה ומבצעת. דף אינטרנט לבדו לא יכול לקבוע שעון מעורר באנדרואיד.</p>
+      <form id="alarmForm" class="addform" autocomplete="off">
+        <input id="alarmTime" type="time" value="07:30" required aria-label="שעה">
+        <input id="alarmLabel" placeholder="תווית (אופציונלי)">
+        <button class="primary" type="submit">שלח ל-Pixel</button>
+      </form>
+      <ul id="commands" class="list"></ul>
+    </div>
+  </section>
+
+  <!-- ========== DIAGNOSTICS: the actual point of the spike ========== -->
+  <section class="card diag">
+    <h2>בדיקות Spike <span class="muted small">— הרץ את זה על ה-Pixel, לא על המחשב</span></h2>
+    <ol id="checks" class="checks"></ol>
+    <div class="row wrap">
+      <button id="runAll" class="primary">הרץ בדיקות אוטומטיות</button>
+      <button id="copyReport" class="ghost">העתק דוח</button>
+    </div>
+    <pre id="report" class="report" hidden></pre>
+  </section>
+
+  <footer class="muted small foot">
+    <span id="envLine"></span>
+  </footer>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>
