@@ -653,6 +653,21 @@ function setPill(el, connected) {
   el.className = 'pill ' + (connected ? 'ok' : 'warn');
 }
 
+/* Take the previous mode's rows off the board at once.
+ * render() overwrites every panel, but only when load() resolves. Between
+ * showing #app and that round trip finishing, the rows still on screen are
+ * whatever was rendered last - and after leaving demo mode the banner is
+ * already hidden, so invented meetings would read as real. Blank first. */
+function clearBoard() {
+  state.data = null;
+  $('digestLine').textContent = 'טוען…';
+  $('digestNext').textContent = '';
+  $('eventsCount').textContent = '';
+  $('tasksCount').textContent = '';
+  $('tasksSource').textContent = '';
+  ['events', 'tasks', 'free', 'commands'].forEach((id) => { $(id).innerHTML = ''; });
+}
+
 function showSetup() {
   $('setup').hidden = false;
   $('app').hidden = true;
@@ -667,6 +682,7 @@ function showSetup() {
 }
 
 function showApp() {
+  clearBoard();
   $('setup').hidden = true;
   $('app').hidden = false;
   startClock();
@@ -755,8 +771,9 @@ function boot() {
   $('demoExit').onclick = () => {
     localStorage.removeItem(LS_MOCK);
     state.mock = false;
-    if (!hasApi() && !hasTodoist()) showSetup(); else load();
     $('demoBanner').hidden = true;
+    clearBoard();
+    if (!hasApi() && !hasTodoist()) showSetup(); else load();
   };
 
   $('settings').onclick = showSetup;
