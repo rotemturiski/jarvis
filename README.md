@@ -328,6 +328,7 @@ adb שימושי לפיתוח ולבדיקה, אבל הוא **לא** פתרון 
 |-------|------|
 | `bad_response` / מקבלים HTML | ה-deployment לא `Anyone`, או שהכתובת היא `/dev` במקום `/exec` |
 | שינוי בקוד לא נכנס לתוקף | **זו התקלה מספר 1.** כל שינוי דורש `Deploy › Manage deployments › ערוך › Version: New version`. בלי זה ה-`/exec` ממשיך להגיש את הקוד הישן |
+| שינוי ב-`app.js` לא נכנס לתוקף בטלפון | ה-service worker הוא network-first, אבל ה-`fetch` שלו עובר דרך ה-HTTP cache של הדפדפן, ו-GitHub Pages מגיש את ה-shell עם `max-age=600`. נמדד על ה-Pixel: תיקון שנדחף לא הגיע למכשיר במשך עשר דקות. תוקן ב-`cache: 'no-cache'` ב-`sw.js`. אם בכל זאת תקוע — `caches.keys()` ואז `caches.delete(...)` בקונסול, ורענון |
 | `unauthorized` | ה-token לא תואם. הרץ `showToken` מהעורך |
 | `not_set_up` | לא הורץ `setup()` |
 | CORS error בקונסול | משהו שלח `Content-Type: application/json` ויצר preflight. חייב `text/plain` |

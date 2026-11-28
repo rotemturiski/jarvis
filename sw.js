@@ -2,10 +2,12 @@
  *
  * Why this exists: the kiosk must not show a blank screen when the
  * home wifi drops. The app shell is cached on install and served
- * cache-first; everything else (the Apps Script API) is network-only,
- * because stale tasks are worse than an error message.
+ * network-first with revalidation, so a deploy reaches the wall on the
+ * next load; the cache only answers when the network does not. Everything
+ * else (the Apps Script API) is network-only, because stale tasks are
+ * worse than an error message.
  */
-const VERSION = 'jarvis-spike-v2';
+const VERSION = 'jarvis-spike-v3';
 const SHELL = [
   './',
   './index.html',
@@ -46,8 +48,16 @@ self.addEventListener('fetch', (e) => {
   // the same "my fix did not take effect" trap as forgetting to publish a new
   // Apps Script version. Offline still works: the cache answers when the
   // network does not.
+  //
+  // cache: 'no-cache' is not belt-and-braces. fetch() inside a service worker
+  // still goes through the browser HTTP cache, and GitHub Pages serves the
+  // shell with max-age=600 - so plain network-first kept serving a ten-minute
+  // old app.js after a deploy. Measured on the Pixel: a pushed fix did not
+  // reach the device until the HTTP cache entry was dropped by hand.
+  // no-cache still revalidates rather than refetching, so a 304 is the normal
+  // case and offline is unaffected.
   e.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then((res) => {
         if (res && res.ok) {
           const copy = res.clone();
